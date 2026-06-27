@@ -1271,7 +1271,7 @@ export class Agent implements ACPAgent {
     } else if (params.configId === "effort") {
       if (typeof params.value !== "string") throw RequestError.invalidParams("effort value must be a string")
       const model = session.model ?? (await defaultModel(this.config, session.cwd))
-      const variants = variantsForModel(entries, model)
+      const variants = modelVariantsFromProviders(entries, model)
       if (!variants.includes(params.value)) {
         throw RequestError.invalidParams(JSON.stringify({ error: `Invalid effort value: ${params.value}` }))
       }
@@ -1691,17 +1691,6 @@ function modelVariantsFromProviders(
   return Object.keys(modelInfo.variants)
 }
 
-function variantsForModel(
-  providers: Array<{ id: string; models: Record<string, { variants?: Record<string, any> }> }>,
-  model: { providerID: ProviderID; modelID: ModelID },
-): string[] {
-  const provider = providers.find((entry) => entry.id === model.providerID)
-  if (!provider) return []
-  const modelInfo = provider.models[model.modelID]
-  if (!modelInfo?.variants) return []
-  return Object.keys(modelInfo.variants)
-}
-
 function formatVariantName(variant: string) {
   return variant
     .split(/[_-]/)
@@ -1797,13 +1786,12 @@ function buildConfigOptions(input: {
   currentVariant?: string
   modes?: { availableModes: ModeOption[]; currentModeId: string } | undefined
 }): SessionConfigOption[] {
-  const currentModel = parseModelId(input.currentModelId)
-  const variants = variantsForModel(input.providers, currentModel)
-  const effortVariant = variants.includes(input.currentVariant ?? "")
-    ? input.currentVariant
-    : variants.includes(DEFAULT_VARIANT_VALUE)
-      ? DEFAULT_VARIANT_VALUE
-      : variants[0]
+  const selection = parseModelSelection(input.currentModelId, input.providers)
+  const variants = modelVariantsFromProviders(input.providers, selection.model)
+  const effortVariant = selection.variant
+    ?? (variants.includes(input.currentVariant ?? "") ? input.currentVariant : undefined)
+    ?? (variants.includes(DEFAULT_VARIANT_VALUE) ? DEFAULT_VARIANT_VALUE : undefined)
+    ?? variants[0]
 
   const options: SessionConfigOption[] = [
     {
@@ -1846,17 +1834,6 @@ function buildConfigOptions(input: {
     })
   }
   return options
-}
-
-function parseModelId(modelId: string): { providerID: ProviderID; modelID: ModelID } {
-  const separator = modelId.indexOf("/")
-  if (separator === -1) {
-    return { providerID: ProviderID.make(modelId), modelID: ModelID.make("") }
-  }
-  return {
-    providerID: ProviderID.make(modelId.slice(0, separator)),
-    modelID: ModelID.make(modelId.slice(separator + 1)),
-  }
 }
 
 export * as ACP from "./agent"
