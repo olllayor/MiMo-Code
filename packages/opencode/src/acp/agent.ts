@@ -626,6 +626,7 @@ export class Agent implements ACPAgent {
         result.configOptions = buildConfigOptions({
           currentModelId: result.models.currentModelId,
           availableModels: result.models.availableModels,
+          currentEffort: this.sessionManager.getVariant(sessionId),
           modes: result.modes,
         })
       }
@@ -1202,6 +1203,7 @@ export class Agent implements ACPAgent {
       configOptions: buildConfigOptions({
         currentModelId: formatModelIdWithVariant(model, currentVariant, availableVariants, true),
         availableModels,
+        currentEffort: this.sessionManager.getVariant(sessionId),
         modes,
       }),
       _meta: buildVariantMeta({
@@ -1262,6 +1264,12 @@ export class Agent implements ACPAgent {
         throw RequestError.invalidParams(JSON.stringify({ error: `Mode not found: ${params.value}` }))
       }
       this.sessionManager.setMode(session.id, params.value)
+    } else if (params.configId === "effort") {
+      if (typeof params.value !== "string") throw RequestError.invalidParams("effort value must be a string")
+      if (!EFFORT_VARIANTS.has(params.value)) {
+        throw RequestError.invalidParams(JSON.stringify({ error: `Invalid effort value: ${params.value}` }))
+      }
+      this.sessionManager.setVariant(session.id, params.value)
     } else {
       throw RequestError.invalidParams(JSON.stringify({ error: `Unknown config option: ${params.configId}` }))
     }
@@ -1277,7 +1285,12 @@ export class Agent implements ACPAgent {
       : undefined
 
     return {
-      configOptions: buildConfigOptions({ currentModelId, availableModels, modes }),
+      configOptions: buildConfigOptions({
+        currentModelId,
+        availableModels,
+        currentEffort: updatedSession.variant,
+        modes,
+      }),
     }
   }
 
@@ -1671,6 +1684,8 @@ function modelVariantsFromProviders(
   return Object.keys(modelInfo.variants)
 }
 
+const EFFORT_VARIANTS = new Set(["low", "medium", "high"])
+
 function buildAvailableModels(
   providers: Array<{ id: string; name: string; models: Record<string, any> }>,
   options: { includeVariants?: boolean } = {},
@@ -1685,7 +1700,9 @@ function buildAvailableModels(
         name: `${provider.name}/${model.name}`,
       }
       if (!includeVariants || !model.variants) return [base]
-      const variants = Object.keys(model.variants).filter((variant) => variant !== DEFAULT_VARIANT_VALUE)
+      const variants = Object.keys(model.variants).filter(
+        (variant) => variant !== DEFAULT_VARIANT_VALUE && !EFFORT_VARIANTS.has(variant)
+      )
       const variantOptions = variants.map((variant) => ({
         modelId: `${provider.id}/${model.id}/${variant}`,
         name: `${provider.name}/${model.name} (${variant})`,
@@ -1755,6 +1772,7 @@ function parseModelSelection(
 function buildConfigOptions(input: {
   currentModelId: string
   availableModels: ModelOption[]
+  currentEffort?: string
   modes?: { availableModes: ModeOption[]; currentModeId: string } | undefined
 }): SessionConfigOption[] {
   const options: SessionConfigOption[] = [
@@ -1765,6 +1783,18 @@ function buildConfigOptions(input: {
       type: "select",
       currentValue: input.currentModelId,
       options: input.availableModels.map((m) => ({ value: m.modelId, name: m.name })),
+    },
+    {
+      id: "effort",
+      name: "Reasoning Effort",
+      category: "thought_level",
+      type: "select",
+      currentValue: input.currentEffort ?? "high",
+      options: [
+        { value: "low", name: "Low", description: "Fast responses with minimal reasoning" },
+        { value: "medium", name: "Medium", description: "Balanced speed and reasoning depth" },
+        { value: "high", name: "High", description: "Deep reasoning for complex tasks" },
+      ],
     },
   ]
   if (input.modes) {
